@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         4D4Y 论坛帖子新标签页打开
 // @namespace    http://tampermonkey.net/
-// @version      1.2
+// @version      1.3
 // @description  强制 4D4Y 论坛帖子列表中的标题链接在点击时于新标签页打开
 // @author       GeBron
 // @match        *://www.4d4y.com/forum/forumdisplay.php*
@@ -16,7 +16,8 @@
     'use strict';
 
     function applyTargetBlank() {
-        const links = document.querySelectorAll('th.subject span a[href*="viewthread.php"]');
+        // 不依赖标题外层是否包了 <span>，兼容论坛模板调整
+        const links = document.querySelectorAll('th.subject a[href*="viewthread.php"]');
         links.forEach(link => {
             if (link.getAttribute('target') !== '_blank') {
                 link.setAttribute('target', '_blank');

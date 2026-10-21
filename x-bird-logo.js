@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X (Twitter) 官方小鸟图标修复
 // @namespace    http://tampermonkey.net/
-// @version      1.2
+// @version      1.3
 // @description  修复 Windows 等系统上 X (Twitter) 用户名缺失 Chirp 字体导致的 U+EA00 小鸟图标显示为方块的问题
 // @author       GeBron
 // @match        https://x.com/*
@@ -50,8 +50,15 @@
   function fixElement(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return;
     const current = getComputedStyle(el).fontFamily;
-    if (current.includes('ChirpBirdGlyph')) return;
+    // 节点尚未挂载时 computed style 为空，写入会生成无效的内联样式
+    if (!current || current.includes('ChirpBirdGlyph')) return;
     el.style.fontFamily = `'ChirpBirdGlyph', ${current}`;
+  }
+
+  function hasGlyphText(el) {
+    return !!el && Array.from(el.childNodes).some(
+      (node) => node.nodeType === Node.TEXT_NODE && node.nodeValue.includes(TARGET_CHAR)
+    );
   }
 
   function scanAndFix(root) {
@@ -92,6 +99,11 @@
           if (target.nodeValue && target.nodeValue.includes(TARGET_CHAR)) {
             fixElement(target.parentElement);
           }
+        } else if (mutation.type === 'attributes') {
+          // React 重写 style 会清掉内联字体，检测到小鸟字符时补回
+          if (hasGlyphText(mutation.target)) {
+            fixElement(mutation.target);
+          }
         }
       }
     });
@@ -100,24 +112,29 @@
       childList: true,
       subtree: true,
       characterData: true,
+      attributes: true,
+      attributeFilter: ['style'],
     });
 
     function triggerRescan() {
-      [100, 300, 600, 1200].forEach((delay) => {
+      [150, 600].forEach((delay) => {
         setTimeout(() => scanAndFix(document.body), delay);
       });
     }
 
-    const originalPushState = history.pushState;
-    const originalReplaceState = history.replaceState;
-    history.pushState = function (...args) {
-      originalPushState.apply(this, args);
-      triggerRescan();
-    };
-    history.replaceState = function (...args) {
-      originalReplaceState.apply(this, args);
-      triggerRescan();
-    };
+    function wrapHistoryMethod(methodName) {
+      const original = history[methodName];
+      history[methodName] = function (...args) {
+        try {
+          return original.apply(this, args);
+        } finally {
+          triggerRescan();
+        }
+      };
+    }
+
+    wrapHistoryMethod('pushState');
+    wrapHistoryMethod('replaceState');
     window.addEventListener('popstate', triggerRescan);
   }
 

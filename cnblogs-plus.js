@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         博客园体验增强 (Cnblogs Plus)
 // @namespace    http://tampermonkey.net/
-// @version      1.3
+// @version      1.4
 // @description  自动展开博客园折叠的代码块，并使文章标题链接在点击时于新标签页打开
 // @author       GeBron
 // @match        *://www.cnblogs.com/*
@@ -19,32 +19,35 @@
     // ---------------------------------------------------------------
     // 功能一：自动展开折叠状态的代码块
     // ---------------------------------------------------------------
+    // 折叠状态下博客园会给代码容器加上 .cnblogs_code_hide（display: none），
+    // 展开后由官方脚本移除该 class，因此可据此判断是否处于折叠状态
+    function isCollapsed(container) {
+        return container.classList.contains('cnblogs_code_hide') ||
+            !!container.querySelector('.cnblogs_code_hide');
+    }
+
     function expandCode() {
-        // 遍历所有代码块容器
-        const containers = document.querySelectorAll('.cnblogs_code');
+        document.querySelectorAll('.cnblogs_code').forEach(container => {
+            if (!isCollapsed(container)) return;
 
-        containers.forEach(container => {
-            // 1. 处理旧版图标按钮（.code_img_closed）
-            const oldIconBtn = container.querySelector('.code_img_closed:not([data-cnblogs-plus-expanded])');
-            if (oldIconBtn) {
-                oldIconBtn.setAttribute('data-cnblogs-plus-expanded', 'true');
-                oldIconBtn.click();
-                return; // 每个代码块容器仅触发一次，防止重复
-            }
+            // 官方 blog-common.js 把展开事件绑定在 .code_img_closed 上；
+            // 部分主题使用 .cnblogs_code_collapse 作为展开按钮
+            const trigger =
+                container.querySelector('.code_img_closed') ||
+                container.querySelector('.cnblogs_code_collapse');
 
-            // 2. 处理新版文字链接按钮（.cnblogs_code_hide）
-            const newTextBtn = container.querySelector('.cnblogs_code_hide:not([data-cnblogs-plus-expanded])');
-            if (newTextBtn) {
-                newTextBtn.setAttribute('data-cnblogs-plus-expanded', 'true');
-                newTextBtn.click();
-                return;
-            }
+            if (!trigger || trigger.dataset.cnblogsPlusExpanded) return;
+
+            // 先打标记再点击，避免 MutationObserver 在 class 移除前重复触发而来回切换
+            trigger.dataset.cnblogsPlusExpanded = 'true';
+            trigger.click();
         });
     }
 
     // ---------------------------------------------------------------
     // 功能二：文章标题新标签页打开
-    // 说明：博客园官方首页跳过该逻辑，但代码展开逻辑仍会生效
+    // 说明：博客园官方首页跳过该逻辑，但代码展开逻辑仍会生效；
+    //       详情页的 #cb_post_title_url 指向文章自身，不处理以免重复开标签页
     // ---------------------------------------------------------------
     const isCnblogsHomePage = /^\/?$/.test(location.pathname);
 
@@ -52,8 +55,7 @@
         '.postTitle a',          // 常用模板
         '.postTitle2',           // 常用模板2
         '.entrylistPosttitle a', // 随笔列表模板
-        '.post-item-title',      // 新版列表模板
-        '#cb_post_title_url'     // 文章详情页标题
+        '.post-item-title'       // 新版列表模板
     ];
 
     function applyTargetBlank() {

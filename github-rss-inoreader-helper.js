@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub RSS & Inoreader Helper
 // @namespace    http://tampermonkey.net/
-// @version      1.2
+// @version      1.3
 // @description  在 GitHub 仓库侧边栏注入 RSS 订阅区域（Tags/Releases/Issues/Commits），支持一键导入 Inoreader 和快捷复制 Feed 链接
 // @author       GeBron
 // @match        https://github.com/*/*
@@ -58,7 +58,7 @@
             cursor: pointer; 
             text-decoration: none; 
             line-height: 1.2;
-            box-shadow: var(--color-calendar-graph-day-L1-shadow, 0 1px 0 rgba(27,31,36,0.04));
+            box-shadow: var(--color-shadow-small, 0 1px 0 rgba(27,31,36,0.04));
         }
         .rss-btn:hover { 
             background-color: var(--color-btn-hover-bg, #f3f4f6); 
@@ -78,13 +78,40 @@
         { id: 'show_commits', label: 'Commits', suffix: 'commits.atom', defaultEnabled: false }
     ];
 
-    function inject() {
-        if (document.getElementById('github-rss-helper')) return;
-
-        // 仅在仓库根页面（/owner/repo）注入，白名单方式避免覆盖 blob/tree/pull 等子页面
+    // 仅仓库根页面（/owner/repo）注入；使用 GitHub 自身的仓库标识 meta，
+    // 避免 /settings/profile、/users/x 等两段路径被误判为仓库
+    function getRepoInfo() {
         const pathParts = window.location.pathname.split('/').filter(Boolean);
-        if (pathParts.length !== 2) return;
-        const [owner, repo] = pathParts;
+        if (pathParts.length !== 2) return null;
+
+        const meta = document.querySelector('meta[name="octolytics-dimension-repository_nwo"]');
+        const nwo = meta && meta.content;
+        if (!nwo) return null;
+
+        const [owner, repo] = nwo.split('/');
+        if (!owner || !repo) return null;
+
+        return { owner, repo };
+    }
+
+    function inject() {
+        const info = getRepoInfo();
+        const existing = document.getElementById('github-rss-helper');
+
+        // 离开仓库根页面时移除残留容器
+        if (!info) {
+            if (existing) existing.remove();
+            return;
+        }
+
+        const { owner, repo } = info;
+        const repoFullName = `${owner}/${repo}`;
+
+        if (existing) {
+            // 软导航后容器可能残留，仓库不一致时重建，避免继续显示上一个仓库的链接
+            if (existing.dataset.repo === repoFullName) return;
+            existing.remove();
+        }
 
         // 定位侧边栏
         const sidebar =
@@ -101,6 +128,7 @@
         // 创建容器
         const container = document.createElement('div');
         container.id = 'github-rss-helper';
+        container.dataset.repo = repoFullName;
 
         const titleEl = document.createElement('div');
         titleEl.className = 'rss-title';
@@ -179,22 +207,36 @@
     });
 
     let timer = null;
-    const scheduleInject = () => {
+    function scheduleInject() {
         clearTimeout(timer);
         timer = setTimeout(inject, 300);
-    };
+    }
 
-    document.addEventListener('turbo:load', scheduleInject);
-    document.addEventListener('turbo:render', scheduleInject);
-    document.addEventListener('pjax:end', scheduleInject);
+    let observer = null;
+    let observedRoot = null;
 
-    const mainContent =
-        document.querySelector('#js-repo-pjax-container') ||
-        document.querySelector('main') ||
-        document.body;
+    function observeContent() {
+        const root =
+            document.querySelector('#js-repo-pjax-container') ||
+            document.querySelector('main') ||
+            document.body;
 
-    const observer = new MutationObserver(scheduleInject);
-    observer.observe(mainContent, { childList: true, subtree: true });
+        if (!root || (observer && root === observedRoot)) return;
 
+        if (observer) observer.disconnect();
+        observer = new MutationObserver(scheduleInject);
+        observer.observe(root, { childList: true, subtree: true });
+        observedRoot = root;
+    }
+
+    ['turbo:load', 'turbo:render', 'pjax:end'].forEach(eventName => {
+        document.addEventListener(eventName, () => {
+            // 软导航可能替换 <main>，必须重新绑定，否则旧 observer 会随节点一起失效
+            observeContent();
+            scheduleInject();
+        });
+    });
+
+    observeContent();
     inject();
 })();

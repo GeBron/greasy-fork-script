@@ -6,12 +6,12 @@
 
 | 脚本 | 版本 | 适用站点 | 功能简介 |
 |------|------|----------|----------|
-| [4d4y-open-in-new-tab.js](./4d4y-open-in-new-tab.js) | 1.2 | 4D4Y 论坛 | 帖子标题点击在新标签页打开 |
-| [cnblogs-plus.js](./cnblogs-plus.js) | 1.3 | 博客园 | 自动展开代码块 + 文章标题新标签页打开 |
-| [github-rss-inoreader-helper.js](./github-rss-inoreader-helper.js) | 1.2 | GitHub | 侧边栏注入 RSS 订阅区域，支持一键导入 Inoreader & 复制 URL |
-| [hupu-plus.js](./hupu-plus.js) | 1.2 | 虎扑 | 手机版自动跳转 PC 网页版 + 回帖表情包自动缩小 |
-| [x-bird-logo.js](./x-bird-logo.js) | 1.2 | X (Twitter) | 修复用户名小鸟图标 (U+EA00) 方块显示问题 |
-| [x-time.js](./x-time.js) | 1.2 | X (Twitter) | 动态绝对时间格式化（今天/今年/往年） |
+| [4d4y-open-in-new-tab.js](./4d4y-open-in-new-tab.js) | 1.3 | 4D4Y 论坛 | 帖子标题点击在新标签页打开 |
+| [cnblogs-plus.js](./cnblogs-plus.js) | 1.4 | 博客园 | 自动展开代码块 + 文章标题新标签页打开 |
+| [github-rss-inoreader-helper.js](./github-rss-inoreader-helper.js) | 1.3 | GitHub | 侧边栏注入 RSS 订阅区域，支持一键导入 Inoreader & 复制 URL |
+| [hupu-plus.js](./hupu-plus.js) | 1.3 | 虎扑 | 手机版自动跳转 PC 网页版 + 回帖表情包自动缩小（可点击查看原图） |
+| [x-bird-logo.js](./x-bird-logo.js) | 1.3 | X (Twitter) | 修复用户名小鸟图标 (U+EA00) 方块显示问题 |
+| [x-time.js](./x-time.js) | 1.3 | X (Twitter) | 动态绝对时间格式化（今天/今年/往年） |
 
 ## 安装方式
 
@@ -64,7 +64,7 @@
 - **Inoreader** — 一键跳转到 Inoreader 订阅页面
 - **Copy** — 复制 RSS 链接到剪贴板
 
-通过 Tampermonkey 菜单可逐项开关各 Feed 类型。兼容 GitHub 最新 UI（基于 `data-component` / `data-position` 语义化属性定位，不依赖构建哈希变化的 CSS Modules 类名）。
+通过 Tampermonkey 菜单可逐项开关各 Feed 类型。兼容 GitHub 最新 UI（基于 `data-component` / `data-position` 语义化属性定位，不依赖构建哈希变化的 CSS Modules 类名）。仓库根页面通过 `octolytics-dimension-repository_nwo` 元信息识别，软导航后会重新绑定监听并重建侧边栏。
 
 ---
 
@@ -76,7 +76,7 @@
 两个模块：
 
 1. **手机版 → 网页版自动跳转** — 访问 `m.hupu.com` 的帖子链接时，自动重定向到 `bbs.hupu.com` 的 PC 网页版。兼容 Google 搜索链接（无 `.html` 后缀）和 App 分享链接。
-2. **回帖表情包自动缩小** — 网页版中超过 150px 的回帖表情包图片自动缩小显示，主帖图片保持不变。缩小后鼠标悬停提示可放大，并优化图片加载源以减少带宽。
+2. **回帖表情包自动缩小** — 网页版中超过 150px 的回帖表情包图片自动缩小显示，主帖图片保持不变。缩小后点击可查看原图，同时把图片加载源改为 300px 宽以减少带宽。
 
 ---
 
@@ -117,6 +117,7 @@ X 客户端会周期性地把时间重写回相对格式（如 "5m" → "6m"）�
 - 高频回调统一防抖，避免不必要的全量 DOM 扫描
 - 统一添加 `@noframes`，脚本不会在 iframe 中重复执行
 - 兼容各站点最新 UI 变化
+- 提交时由 GitHub Actions 自动执行 `node --check` 语法检查
 
 ## 作者
 
@@ -124,4 +125,4 @@ GeBron
 
 ## License
 
-MIT
+MIT，详见 [LICENSE](./LICENSE)。

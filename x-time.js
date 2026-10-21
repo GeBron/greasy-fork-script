@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X (Twitter) 动态绝对时间格式化
 // @namespace    http://tampermonkey.net/
-// @version      1.2
+// @version      1.3
 // @description  将 X (Twitter) 相对时间转化为精确绝对时间：今天 (HH:mm)、今年 (MM-DD HH:mm)、往年 (YYYY-MM-DD HH:mm)，防客户端覆写
 // @author       GeBron
 // @match        https://x.com/*
@@ -36,6 +36,19 @@
         }
     }
 
+    // 直接写 textContent 会替换 React 持有的文本节点，使其后续更新落到已脱离的节点上；
+    // 优先复用现有文本节点，保持与 React 的 DOM 引用一致
+    function setDisplayText(target, text) {
+        if (target.textContent === text) return;
+
+        const textNode = target.firstChild;
+        if (textNode && textNode.nodeType === Node.TEXT_NODE) {
+            textNode.nodeValue = text;
+        } else {
+            target.textContent = text;
+        }
+    }
+
     function formatOne(timeEl) {
         if (!timeEl || timeEl.tagName !== 'TIME') return;
 
@@ -46,12 +59,9 @@
         if (isNaN(date.getTime())) return;
 
         const displayTime = computeDisplayTime(date, new Date());
-
         const target = timeEl.querySelector('span') || timeEl;
 
-        if (target.textContent !== displayTime) {
-            target.textContent = displayTime;
-        }
+        setDisplayText(target, displayTime);
     }
 
     function formatAllWithin(root) {
