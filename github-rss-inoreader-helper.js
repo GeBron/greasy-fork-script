@@ -1,69 +1,188 @@
 // ==UserScript==
 // @name         GitHub RSS & Inoreader Helper
 // @namespace    http://tampermonkey.net/
-// @version      1.3
-// @description  在 GitHub 仓库侧边栏注入 RSS 订阅区域（Tags/Releases/Issues/Commits），支持一键导入 Inoreader 和快捷复制 Feed 链接
+// @version      1.5
+// @description  在 GitHub 仓库侧边栏注入 RSS 订阅区域（Tags/Releases/Issues/Commits），支持一键自动添加到 Inoreader 和快捷复制 Feed 链接
 // @author       GeBron
-// @match        https://github.com/*/*
+// @match        https://github.com/*
+// @match        https://www.inoreader.com/*
 // @grant        GM_setValue
 // @grant        GM_getValue
+// @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
 // @grant        GM_addStyle
 // @run-at       document-end
 // @noframes
 // @license      MIT
-// @updateURL    https://raw.githubusercontent.com/GeBron/greasy-fork-script/master/github-rss-inoreader-helper.js
-// @downloadURL  https://raw.githubusercontent.com/GeBron/greasy-fork-script/master/github-rss-inoreader-helper.js
 // ==/UserScript==
 
 (function () {
     'use strict';
 
-    // 样式配置：增加分割线和原生 CSS 变量适配
+    const PENDING_FEED_KEY = 'pending_inoreader_feed';
+    const PENDING_TIME_KEY = 'pending_inoreader_time';
+
+    // =========================================================================
+    // 第一部分：在 Inoreader 页面自动接力填入并提交订阅
+    // =========================================================================
+    if (window.location.hostname === 'www.inoreader.com') {
+        const feedUrl = GM_getValue(PENDING_FEED_KEY, '');
+        const timestamp = GM_getValue(PENDING_TIME_KEY, 0);
+
+        // 仅处理 60 秒内由 GitHub 按钮触发的订阅任务，避免误触发
+        if (!feedUrl || Date.now() - timestamp > 60 * 1000) {
+            GM_deleteValue(PENDING_FEED_KEY);
+            GM_deleteValue(PENDING_TIME_KEY);
+            return;
+        }
+
+        const setNativeValue = (el, value) => {
+            const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+            if (setter) {
+                setter.call(el, value);
+            } else {
+                el.value = value;
+            }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+        };
+
+        const submitEnter = (el) => {
+            ['keydown', 'keypress', 'keyup'].forEach(type => {
+                el.dispatchEvent(new KeyboardEvent(type, {
+                    key: 'Enter',
+                    code: 'Enter',
+                    keyCode: 13,
+                    which: 13,
+                    bubbles: true,
+                    cancelable: true
+                }));
+            });
+        };
+
+        let attempts = 0;
+        const maxAttempts = 25; // 最多轮询约 10 秒等待 Inoreader 前端渲染完成
+
+        const tryAutoSubscribe = setInterval(() => {
+            attempts++;
+
+            // 1. 优先查找页面上已展开的搜索 / Add feed 输入框
+            const inputSelectors = [
+                'input#search_input',
+                'input[name="search"]',
+                'input[placeholder*="Add feed" i]',
+                'input[placeholder*="URL" i]',
+                'input[placeholder*="Search" i]',
+                'input[placeholder*="订阅" i]',
+                'input[placeholder*="搜索" i]',
+                'input[type="search"]'
+            ];
+
+            let targetInput = null;
+            for (const sel of inputSelectors) {
+                const candidates = document.querySelectorAll(sel);
+                for (const inp of candidates) {
+                    if (inp.offsetParent !== null && !inp.disabled) {
+                        targetInput = inp;
+                        break;
+                    }
+                }
+                if (targetInput) break;
+            }
+
+            if (targetInput) {
+                clearInterval(tryAutoSubscribe);
+                GM_deleteValue(PENDING_FEED_KEY);
+                GM_deleteValue(PENDING_TIME_KEY);
+
+                targetInput.focus();
+                setNativeValue(targetInput, feedUrl);
+
+                // 稍等前端状态同步后提交回车，并尝试点击可能出现的 Subscribe / Add 按钮
+                setTimeout(() => {
+                    submitEnter(targetInput);
+
+                    setTimeout(() => {
+                        const actionBtn = Array.from(document.querySelectorAll('button, a, div[role="button"]')).find(el => {
+                            if (el.offsetParent === null) return false;
+                            const txt = el.textContent.trim();
+                            return /^(Subscribe|Add|订阅|添加)$/i.test(txt);
+                        });
+                        if (actionBtn) actionBtn.click();
+                    }, 900);
+                }, 250);
+                return;
+            }
+
+            // 2. 若输入框未展开，尝试触发 Inoreader 快捷键 'a'（Add feed）或点击侧边栏添加按钮
+            if (attempts === 3) {
+                const addTrigger = Array.from(document.querySelectorAll('button, a, div[role="button"]')).find(el => {
+                    const label = (el.getAttribute('aria-label') || el.title || el.textContent || '').trim();
+                    return /add feed|添加订阅/i.test(label);
+                });
+                if (addTrigger) {
+                    addTrigger.click();
+                } else {
+                    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', code: 'KeyA', keyCode: 65, bubbles: true }));
+                }
+            }
+
+            if (attempts >= maxAttempts) {
+                clearInterval(tryAutoSubscribe);
+                GM_deleteValue(PENDING_FEED_KEY);
+                GM_deleteValue(PENDING_TIME_KEY);
+            }
+        }, 400);
+
+        return;
+    }
+
+    // =========================================================================
+    // 第二部分：在 GitHub 仓库主页渲染 RSS Feeds 区块
+    // =========================================================================
     GM_addStyle(`
-        #github-rss-helper { 
+        #github-rss-helper {
             padding-top: 16px;
             margin-top: 16px;
-            border-top: 1px solid var(--color-border-muted, #d0d7de);
+            border-top: 1px solid var(--borderColor-muted, var(--color-border-muted, #d0d7de));
         }
-        .rss-title { 
-            font-size: 14px; 
-            font-weight: 600; 
-            margin-bottom: 12px; 
-            color: var(--color-fg-default, #1f2328); 
+        .rss-title {
+            font-size: 14px;
+            font-weight: 600;
+            margin-bottom: 12px;
+            color: var(--fgColor-default, var(--color-fg-default, #1f2328));
         }
-        .rss-item { 
-            display: flex; 
-            justify-content: space-between; 
-            align-items: center; 
-            margin-bottom: 10px; 
+        .rss-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
         }
-        .rss-label { 
-            font-size: 12px; 
-            font-weight: 500; 
-            color: var(--color-fg-default, #1f2328); 
-        }
-        .rss-btns { 
-            display: flex; 
-            gap: 6px; 
-        }
-        .rss-btn { 
-            padding: 3px 10px; 
-            font-size: 11px; 
+        .rss-label {
+            font-size: 12px;
             font-weight: 500;
-            border-radius: 6px; 
-            background-color: var(--color-btn-bg, #f6f8fa); 
-            border: 1px solid var(--color-btn-border, rgba(31,35,40,0.15));
-            color: var(--color-btn-text, #24292f); 
-            cursor: pointer; 
-            text-decoration: none; 
-            line-height: 1.2;
-            box-shadow: var(--color-shadow-small, 0 1px 0 rgba(27,31,36,0.04));
+            color: var(--fgColor-default, var(--color-fg-default, #1f2328));
         }
-        .rss-btn:hover { 
-            background-color: var(--color-btn-hover-bg, #f3f4f6); 
-            border-color: var(--color-btn-hover-border, rgba(31,35,40,0.15));
-            text-decoration: none; 
+        .rss-btns {
+            display: flex;
+            gap: 6px;
+        }
+        .rss-btn {
+            padding: 3px 10px;
+            font-size: 11px;
+            font-weight: 500;
+            border-radius: 6px;
+            background-color: var(--button-default-bgColor-rest, var(--color-btn-bg, #f6f8fa));
+            border: 1px solid var(--button-default-borderColor-rest, var(--color-btn-border, rgba(31,35,40,0.15)));
+            color: var(--button-default-fgColor-rest, var(--color-btn-text, #24292f));
+            cursor: pointer;
+            text-decoration: none;
+            line-height: 1.2;
+            box-shadow: var(--shadow-resting-small, 0 1px 0 rgba(27,31,36,0.04));
+        }
+        .rss-btn:hover {
+            background-color: var(--button-default-bgColor-hover, var(--color-btn-hover-bg, #f3f4f6));
+            text-decoration: none;
         }
         .rss-btn.rss-btn-error {
             color: #cf222e;
@@ -78,27 +197,76 @@
         { id: 'show_commits', label: 'Commits', suffix: 'commits.atom', defaultEnabled: false }
     ];
 
-    // 仅仓库根页面（/owner/repo）注入；使用 GitHub 自身的仓库标识 meta，
-    // 避免 /settings/profile、/users/x 等两段路径被误判为仓库
+    const RESERVED_FIRST_SEGMENTS = new Set([
+        'settings', 'orgs', 'organizations', 'sponsors', 'topics', 'collections',
+        'trending', 'login', 'signup', 'search', 'marketplace', 'explore',
+        'notifications', 'issues', 'pulls', 'codespaces', 'features', 'enterprise',
+        'pricing', 'about', 'security', 'team', 'solutions', 'resources'
+    ]);
+
     function getRepoInfo() {
         const pathParts = window.location.pathname.split('/').filter(Boolean);
         if (pathParts.length !== 2) return null;
+        if (RESERVED_FIRST_SEGMENTS.has(pathParts[0].toLowerCase())) return null;
 
         const meta = document.querySelector('meta[name="octolytics-dimension-repository_nwo"]');
         const nwo = meta && meta.content;
-        if (!nwo) return null;
+        if (nwo && nwo.includes('/')) {
+            const [owner, repo] = nwo.split('/');
+            if (owner && repo) return { owner, repo };
+        }
 
-        const [owner, repo] = nwo.split('/');
-        if (!owner || !repo) return null;
+        const hasRepoDOM =
+            document.querySelector('[data-testid="repository-container-header"]') ||
+            document.querySelector('#repository-container-header') ||
+            document.querySelector('#repo-content-pjax-container') ||
+            document.querySelector('#repo-content-turbo-frame') ||
+            document.querySelector('meta[name="hovercard-subject-tag"][content^="repository:"]');
 
-        return { owner, repo };
+        if (hasRepoDOM) {
+            return { owner: pathParts[0], repo: pathParts[1] };
+        }
+
+        return null;
+    }
+
+    function findSidebar() {
+        const directSelectors = [
+            'div[data-position="end"] [data-component="SplitPageLayout.Pane"]',
+            '[data-testid="repository-sidebar"]',
+            'aside[aria-label="Repository sidebar"]',
+            '.Layout-sidebar',
+            '.BorderGrid',
+            'div[data-testid="sidebar"]'
+        ];
+
+        for (const sel of directSelectors) {
+            const el = document.querySelector(sel);
+            if (el) {
+                return sel === '.BorderGrid' ? (el.parentElement || el) : el;
+            }
+        }
+
+        const headings = document.querySelectorAll('h2, h3');
+        for (const h of headings) {
+            const text = h.textContent.trim();
+            if (text === 'About' || text === 'Releases') {
+                const pane =
+                    h.closest('[data-component="SplitPageLayout.Pane"]') ||
+                    h.closest('.Layout-sidebar') ||
+                    h.closest('.BorderGrid')?.parentElement ||
+                    h.closest('aside');
+                if (pane) return pane;
+            }
+        }
+
+        return null;
     }
 
     function inject() {
         const info = getRepoInfo();
         const existing = document.getElementById('github-rss-helper');
 
-        // 离开仓库根页面时移除残留容器
         if (!info) {
             if (existing) existing.remove();
             return;
@@ -108,24 +276,13 @@
         const repoFullName = `${owner}/${repo}`;
 
         if (existing) {
-            // 软导航后容器可能残留，仓库不一致时重建，避免继续显示上一个仓库的链接
             if (existing.dataset.repo === repoFullName) return;
             existing.remove();
         }
 
-        // 定位侧边栏
-        const sidebar =
-            document.querySelector('div[data-position="end"] [data-component="SplitPageLayout.Pane"]') ||
-            document.querySelector('aside[aria-label="Repository sidebar"]') ||
-            document.querySelector('.Layout-sidebar') ||
-            document.querySelector('.BorderGrid')?.parentElement ||
-            document.querySelector('div[data-testid="sidebar"]');
+        const sidebar = findSidebar();
+        if (!sidebar) return;
 
-        if (!sidebar) {
-            return;
-        }
-
-        // 创建容器
         const container = document.createElement('div');
         container.id = 'github-rss-helper';
         container.dataset.repo = repoFullName;
@@ -152,13 +309,20 @@
             btns.className = 'rss-btns';
 
             const inoreaderLink = document.createElement('a');
-            inoreaderLink.href = `https://www.inoreader.com/?add_feed=${encodeURIComponent(url)}`;
+            inoreaderLink.href = 'https://www.inoreader.com/';
             inoreaderLink.target = '_blank';
             inoreaderLink.rel = 'noopener noreferrer';
             inoreaderLink.className = 'rss-btn';
             inoreaderLink.textContent = 'Inoreader';
+            inoreaderLink.addEventListener('click', () => {
+                // 写入跨站任务，供 Inoreader 标签页自动接力填入并订阅
+                GM_setValue(PENDING_FEED_KEY, url);
+                GM_setValue(PENDING_TIME_KEY, Date.now());
+                navigator.clipboard?.writeText(url).catch(() => {});
+            });
 
             const copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
             copyBtn.className = 'rss-btn copy-rss';
             copyBtn.dataset.url = url;
             copyBtn.textContent = 'Copy';
@@ -174,7 +338,6 @@
 
         sidebar.appendChild(container);
 
-        // 绑定复制事件
         container.querySelectorAll('.copy-rss').forEach(btn => {
             btn.onclick = (e) => {
                 e.preventDefault();
@@ -197,7 +360,6 @@
         });
     }
 
-    // 菜单管理
     FEED_TYPES.forEach(type => {
         const enabled = GM_getValue(type.id, type.defaultEnabled);
         GM_registerMenuCommand(`${enabled ? '✅' : '❌'} ${type.label}`, () => {
@@ -209,34 +371,16 @@
     let timer = null;
     function scheduleInject() {
         clearTimeout(timer);
-        timer = setTimeout(inject, 300);
+        timer = setTimeout(inject, 250);
     }
 
-    let observer = null;
-    let observedRoot = null;
+    const observer = new MutationObserver(scheduleInject);
+    observer.observe(document.documentElement, { childList: true, subtree: true });
 
-    function observeContent() {
-        const root =
-            document.querySelector('#js-repo-pjax-container') ||
-            document.querySelector('main') ||
-            document.body;
-
-        if (!root || (observer && root === observedRoot)) return;
-
-        if (observer) observer.disconnect();
-        observer = new MutationObserver(scheduleInject);
-        observer.observe(root, { childList: true, subtree: true });
-        observedRoot = root;
-    }
-
-    ['turbo:load', 'turbo:render', 'pjax:end'].forEach(eventName => {
-        document.addEventListener(eventName, () => {
-            // 软导航可能替换 <main>，必须重新绑定，否则旧 observer 会随节点一起失效
-            observeContent();
-            scheduleInject();
-        });
+    ['turbo:load', 'turbo:render', 'pjax:end', 'popstate'].forEach(eventName => {
+        window.addEventListener(eventName, scheduleInject);
+        document.addEventListener(eventName, scheduleInject);
     });
 
-    observeContent();
     inject();
 })();
