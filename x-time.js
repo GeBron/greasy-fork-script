@@ -1,8 +1,9 @@
+
 // ==UserScript==
 // @name         X (Twitter) 动态绝对时间格式化
 // @namespace    http://tampermonkey.net/
-// @version      1.3
-// @description  将 X (Twitter) 相对时间转化为精确绝对时间：今天 (HH:mm)、今年 (MM-DD HH:mm)、往年 (YYYY-MM-DD HH:mm)，防客户端覆写
+// @version      1.4
+// @description  将 X (Twitter) 相对时间转换为精确绝对时间，兼容新版 X 网页
 // @author       GeBron
 // @match        https://x.com/*
 // @match        https://twitter.com/*
@@ -17,7 +18,10 @@
 (function () {
     'use strict';
 
-    function computeDisplayTime(date, now) {
+    const TWITTER_EPOCH = 1288834974657n;
+
+    // 格式化绝对时间
+    function computeDisplayTime(date, now = new Date()) {
         const isToday = date.toDateString() === now.toDateString();
         const isThisYear = date.getFullYear() === now.getFullYear();
 
@@ -36,12 +40,12 @@
         }
     }
 
-    // 直接写 textContent 会替换 React 持有的文本节点，使其后续更新落到已脱离的节点上；
-    // 优先复用现有文本节点，保持与 React 的 DOM 引用一致
+    // 修改文本，尽量复用原有文本节点
     function setDisplayText(target, text) {
-        if (target.textContent === text) return;
+        if (!target || target.textContent === text) return;
 
         const textNode = target.firstChild;
+
         if (textNode && textNode.nodeType === Node.TEXT_NODE) {
             textNode.nodeValue = text;
         } else {
@@ -49,66 +53,157 @@
         }
     }
 
-    function formatOne(timeEl) {
-        if (!timeEl || timeEl.tagName !== 'TIME') return;
+    // 格式化时间元素
+    function formatTimeElement(timeEl) {
+        if (!timeEl || timeEl.tagName !== 'TIME') return false;
 
         const datetime = timeEl.getAttribute('datetime');
-        if (!datetime) return;
+        if (!datetime) return false;
 
         const date = new Date(datetime);
-        if (isNaN(date.getTime())) return;
+        if (isNaN(date.getTime())) return false;
 
-        const displayTime = computeDisplayTime(date, new Date());
         const target = timeEl.querySelector('span') || timeEl;
+        setDisplayText(target, computeDisplayTime(date));
 
-        setDisplayText(target, displayTime);
+        return true;
     }
 
+    // 从 Twitter Snowflake ID 还原推文创建时间
+    function getDateFromStatusId(id) {
+        try {
+            const timestamp = (BigInt(id) >> 22n) + TWITTER_EPOCH;
+            const date = new Date(Number(timestamp));
+
+            if (isNaN(date.getTime())) return null;
+
+            return date;
+        } catch {
+            return null;
+        }
+    }
+
+    // 新版 X 备用方案：从推文链接获取时间
+    function formatFromStatusId(article) {
+        const links = article.querySelectorAll('a[href*="/status/"]');
+
+        for (const link of links) {
+            // 排除引用推文及嵌套推文的链接
+            if (link.closest('article') !== article) continue;
+
+            const match = link.href.match(/\/status\/(\d+)/);
+            if (!match) continue;
+
+            const date = getDateFromStatusId(match[1]);
+            if (!date) continue;
+
+            const target = link.querySelector('span') || link;
+
+            setDisplayText(target, computeDisplayTime(date));
+
+            return true;
+        }
+
+        return false;
+    }
+
+    // 格式化单条推文
+    function formatArticle(article) {
+        if (!article || article.tagName !== 'ARTICLE') return;
+
+        // 优先使用原生 datetime 属性
+        const timeElements = article.querySelectorAll('time[datetime]');
+
+        for (const timeEl of timeElements) {
+            if (timeEl.closest('article') !== article) continue;
+
+            if (formatTimeElement(timeEl)) return;
+        }
+
+        // 新版 X 不提供 datetime 时，使用推文 ID
+        formatFromStatusId(article);
+    }
+
+    // 格式化指定 DOM 范围
     function formatAllWithin(root) {
         if (!root || (root.nodeType !== 1 && root.nodeType !== 9)) return;
 
-        if (root.tagName === 'TIME') {
-            formatOne(root);
+        if (root.nodeType === 1) {
+            if (root.tagName === 'TIME') {
+                formatTimeElement(root);
+            }
+
+            if (root.tagName === 'ARTICLE') {
+                formatArticle(root);
+            }
         }
-        if (root.querySelectorAll) {
-            root.querySelectorAll('time').forEach(formatOne);
-        }
+
+        if (!root.querySelectorAll) return;
+
+        root.querySelectorAll('time[datetime]').forEach(timeEl => {
+            if (!timeEl.closest('article')) {
+                formatTimeElement(timeEl);
+            }
+        });
+
+        root.querySelectorAll('article').forEach(formatArticle);
     }
 
-    function closestTimeElement(node) {
-        let el = node.nodeType === 3 ? node.parentElement : node;
-        while (el && el.tagName !== 'TIME') {
-            el = el.parentElement;
-        }
-        return el;
+    // 获取节点所属的推文
+    function closestArticle(node) {
+        const el = node.nodeType === Node.TEXT_NODE
+            ? node.parentElement
+            : node;
+
+        return el?.closest?.('article') || null;
     }
 
-    const observer = new MutationObserver((mutations) => {
+    // 监听 X 动态 DOM 更新
+    const observer = new MutationObserver(mutations => {
         for (const mutation of mutations) {
-            if (mutation.type === 'childList' && mutation.addedNodes.length > 0) {
+            if (mutation.type === 'childList') {
                 mutation.addedNodes.forEach(formatAllWithin);
+
+                // 节点被替换时重新检查所属推文
+                if (mutation.target.nodeType === 1) {
+                    const article = closestArticle(mutation.target);
+                    if (article) formatArticle(article);
+                }
             } else if (mutation.type === 'characterData') {
-                const timeEl = closestTimeElement(mutation.target);
-                if (timeEl) formatOne(timeEl);
+                const article = closestArticle(mutation.target);
+
+                if (article) {
+                    formatArticle(article);
+                } else {
+                    const timeEl = mutation.target.parentElement?.closest('time');
+                    if (timeEl) formatTimeElement(timeEl);
+                }
+            } else if (mutation.type === 'attributes') {
+                const article = closestArticle(mutation.target);
+
+                if (article) {
+                    formatArticle(article);
+                } else if (mutation.target.tagName === 'TIME') {
+                    formatTimeElement(mutation.target);
+                }
             }
         }
     });
 
-    if (document.body) {
+    function initialize() {
+        if (!document.body) return;
+
+        formatAllWithin(document.body);
+
         observer.observe(document.body, {
             childList: true,
             subtree: true,
-            characterData: true
-        });
-        formatAllWithin(document.body);
-    } else {
-        document.addEventListener('DOMContentLoaded', () => {
-            observer.observe(document.body, {
-                childList: true,
-                subtree: true,
-                characterData: true
-            });
-            formatAllWithin(document.body);
+            characterData: true,
+            attributes: true,
+            attributeFilter: ['datetime', 'href']
         });
     }
+
+    initialize();
+
 })();
