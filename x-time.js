@@ -2,7 +2,7 @@
 // ==UserScript==
 // @name         X (Twitter) 动态绝对时间格式化
 // @namespace    http://tampermonkey.net/
-// @version      1.4
+// @version      1.5
 // @description  将 X (Twitter) 相对时间转换为精确绝对时间，兼容新版 X 网页
 // @author       GeBron
 // @match        https://x.com/*
@@ -40,7 +40,7 @@
         }
     }
 
-    // 修改文本，尽量复用原有文本节点
+    // 复用现有文本节点，避免替换整个 DOM
     function setDisplayText(target, text) {
         if (!target || target.textContent === text) return;
 
@@ -48,30 +48,14 @@
 
         if (textNode && textNode.nodeType === Node.TEXT_NODE) {
             textNode.nodeValue = text;
-        } else {
-            target.textContent = text;
         }
     }
 
-    // 格式化时间元素
-    function formatTimeElement(timeEl) {
-        if (!timeEl || timeEl.tagName !== 'TIME') return false;
-
-        const datetime = timeEl.getAttribute('datetime');
-        if (!datetime) return false;
-
-        const date = new Date(datetime);
-        if (isNaN(date.getTime())) return false;
-
-        const target = timeEl.querySelector('span') || timeEl;
-        setDisplayText(target, computeDisplayTime(date));
-
-        return true;
-    }
-
-    // 从 Twitter Snowflake ID 还原推文创建时间
+    // 从 Twitter Snowflake ID 获取推文发布时间
     function getDateFromStatusId(id) {
         try {
+            if (!/^\d+$/.test(id)) return null;
+
             const timestamp = (BigInt(id) >> 22n) + TWITTER_EPOCH;
             const date = new Date(Number(timestamp));
 
@@ -83,45 +67,56 @@
         }
     }
 
-    // 新版 X 备用方案：从推文链接获取时间
-    function formatFromStatusId(article) {
-        const links = article.querySelectorAll('a[href*="/status/"]');
+    // 判断是否为新版 X 的时间链接
+    function isTimestampLink(link) {
+        if (!link || link.tagName !== 'A') return false;
 
-        for (const link of links) {
-            // 排除引用推文及嵌套推文的链接
-            if (link.closest('article') !== article) continue;
+        const href = link.getAttribute('href') || '';
 
-            const match = link.href.match(/\/status\/(\d+)/);
-            if (!match) continue;
+        // 必须是推文状态链接
+        if (!/\/status\/\d+/.test(href)) return false;
 
-            const date = getDateFromStatusId(match[1]);
-            if (!date) continue;
+        // 首页和用户主页：ID 以 -time 结尾
+        if (link.id.endsWith('-time')) return true;
 
-            const target = link.querySelector('span') || link;
+        // 详情页：时间 + 日期
+        // 例如：10:33 · 2026年12月24日
+        const text = link.textContent.trim();
 
-            setDisplayText(target, computeDisplayTime(date));
-
-            return true;
-        }
-
-        return false;
+        return /^\d{1,2}:\d{2}\s*[·•]\s*\d{4}年\d{1,2}月\d{1,2}日$/.test(text);
     }
 
-    // 格式化单条推文
-    function formatArticle(article) {
-        if (!article || article.tagName !== 'ARTICLE') return;
+    // 格式化新版 X 时间链接
+    function formatTimestampLink(link) {
+        if (!isTimestampLink(link)) return;
 
-        // 优先使用原生 datetime 属性
-        const timeElements = article.querySelectorAll('time[datetime]');
+        const href = link.getAttribute('href');
+        const match = href.match(/\/status\/(\d+)/);
 
-        for (const timeEl of timeElements) {
-            if (timeEl.closest('article') !== article) continue;
+        if (!match) return;
 
-            if (formatTimeElement(timeEl)) return;
-        }
+        const date = getDateFromStatusId(match[1]);
+        if (!date) return;
 
-        // 新版 X 不提供 datetime 时，使用推文 ID
-        formatFromStatusId(article);
+        const displayTime = computeDisplayTime(date);
+
+        // 只修改现有文本节点，绝不替换链接内部 HTML
+        setDisplayText(link, displayTime);
+    }
+
+    // 格式化旧版 time 元素（兼容旧版 X）
+    function formatTimeElement(timeEl) {
+        if (!timeEl || timeEl.tagName !== 'TIME') return;
+
+        const datetime = timeEl.getAttribute('datetime');
+        if (!datetime) return;
+
+        const date = new Date(datetime);
+        if (isNaN(date.getTime())) return;
+
+        const target = timeEl.querySelector('span') || timeEl;
+
+        setDisplayText(target, computeDisplayTime(date));
     }
 
     // 格式化指定 DOM 范围
@@ -133,29 +128,25 @@
                 formatTimeElement(root);
             }
 
-            if (root.tagName === 'ARTICLE') {
-                formatArticle(root);
+            if (root.tagName === 'A') {
+                formatTimestampLink(root);
             }
         }
 
         if (!root.querySelectorAll) return;
 
-        root.querySelectorAll('time[datetime]').forEach(timeEl => {
-            if (!timeEl.closest('article')) {
-                formatTimeElement(timeEl);
-            }
-        });
+        root.querySelectorAll('time[datetime]').forEach(formatTimeElement);
 
-        root.querySelectorAll('article').forEach(formatArticle);
+        root.querySelectorAll('a[href*="/status/"]').forEach(formatTimestampLink);
     }
 
-    // 获取节点所属的推文
-    function closestArticle(node) {
+    // 获取节点所属的时间链接
+    function closestTimestampLink(node) {
         const el = node.nodeType === Node.TEXT_NODE
             ? node.parentElement
             : node;
 
-        return el?.closest?.('article') || null;
+        return el?.closest?.('a[href*="/status/"]') || null;
     }
 
     // 监听 X 动态 DOM 更新
@@ -164,26 +155,23 @@
             if (mutation.type === 'childList') {
                 mutation.addedNodes.forEach(formatAllWithin);
 
-                // 节点被替换时重新检查所属推文
-                if (mutation.target.nodeType === 1) {
-                    const article = closestArticle(mutation.target);
-                    if (article) formatArticle(article);
-                }
-            } else if (mutation.type === 'characterData') {
-                const article = closestArticle(mutation.target);
+                const link = closestTimestampLink(mutation.target);
+                if (link) formatTimestampLink(link);
 
-                if (article) {
-                    formatArticle(article);
+            } else if (mutation.type === 'characterData') {
+                const link = closestTimestampLink(mutation.target);
+
+                if (link) {
+                    formatTimestampLink(link);
                 } else {
                     const timeEl = mutation.target.parentElement?.closest('time');
                     if (timeEl) formatTimeElement(timeEl);
                 }
             } else if (mutation.type === 'attributes') {
-                const article = closestArticle(mutation.target);
+                const link = closestTimestampLink(mutation.target);
+                if (link) formatTimestampLink(link);
 
-                if (article) {
-                    formatArticle(article);
-                } else if (mutation.target.tagName === 'TIME') {
+                if (mutation.target.tagName === 'TIME') {
                     formatTimeElement(mutation.target);
                 }
             }
@@ -200,7 +188,7 @@
             subtree: true,
             characterData: true,
             attributes: true,
-            attributeFilter: ['datetime', 'href']
+            attributeFilter: ['datetime', 'href', 'id']
         });
     }
 
