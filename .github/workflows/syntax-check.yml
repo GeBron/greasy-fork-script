@@ -12,10 +12,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Check userscript syntax
+      - name: Check userscript syntax and metadata
         run: |
           set -e
           for file in *.js; do
             node --check "$file"
+            first_line=$(head -n 1 "$file")
+            if [ "$first_line" != "// ==UserScript==" ]; then
+              echo "ERROR: $file must start with '// ==UserScript==' on line 1"
+              exit 1
+            fi
+            header=$(sed -n '/^\/\/ ==UserScript==$/,/^\/\/ ==\/UserScript==$/p' "$file")
+            for field in '// ==/UserScript==' '@name' '@version' '@match' '@license' '@noframes' '@updateURL' '@downloadURL'; do
+              if ! printf '%s\n' "$header" | grep -q -- "$field"; then
+                echo "ERROR: $file missing metadata field: $field"
+                exit 1
+              fi
+            done
             echo "OK: $file"
           done

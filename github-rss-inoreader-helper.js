@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         GitHub RSS & Inoreader Helper
 // @namespace    http://tampermonkey.net/
-// @version      1.5
+// @version      1.6
 // @description  在 GitHub 仓库侧边栏注入 RSS 订阅区域（Tags/Releases/Issues/Commits），支持一键自动添加到 Inoreader 和快捷复制 Feed 链接
 // @author       GeBron
 // @match        https://github.com/*
@@ -14,6 +14,8 @@
 // @run-at       document-end
 // @noframes
 // @license      MIT
+// @updateURL    https://raw.githubusercontent.com/GeBron/greasy-fork-script/master/github-rss-inoreader-helper.js
+// @downloadURL  https://raw.githubusercontent.com/GeBron/greasy-fork-script/master/github-rss-inoreader-helper.js
 // ==/UserScript==
 
 (function () {
@@ -30,6 +32,9 @@
         const timestamp = GM_getValue(PENDING_TIME_KEY, 0);
 
         // 仅处理 60 秒内由 GitHub 按钮触发的订阅任务，避免误触发
+        if (!feedUrl && !timestamp) {
+            return;
+        }
         if (!feedUrl || Date.now() - timestamp > 60 * 1000) {
             GM_deleteValue(PENDING_FEED_KEY);
             GM_deleteValue(PENDING_TIME_KEY);
@@ -60,34 +65,76 @@
             });
         };
 
+        const findVisibleInput = (root, selectors) => {
+            for (const sel of selectors) {
+                const candidates = root.querySelectorAll(sel);
+                for (const inp of candidates) {
+                    if (inp.offsetParent !== null && !inp.disabled) {
+                        return inp;
+                    }
+                }
+            }
+            return null;
+        };
+
+        const findScopedActionButton = (inputEl) => {
+            const matchActionButton = (root) =>
+                Array.from(root.querySelectorAll('button, a, div[role="button"]')).find(el => {
+                    if (el.offsetParent === null) return false;
+                    const txt = el.textContent.trim();
+                    return /^(Subscribe|Add|订阅|添加)$/i.test(txt);
+                }) || null;
+
+            const explicitScope = inputEl.closest('[role="dialog"], form, .modal, [class*="modal" i], [class*="dialog" i]');
+            if (explicitScope) {
+                return matchActionButton(explicitScope);
+            }
+
+            let cur = inputEl.parentElement;
+            for (let i = 0; i < 4 && cur && cur !== document.body; i++) {
+                const btn = matchActionButton(cur);
+                if (btn) return btn;
+                cur = cur.parentElement;
+            }
+            return null;
+        };
+
         let attempts = 0;
         const maxAttempts = 25; // 最多轮询约 10 秒等待 Inoreader 前端渲染完成
+        let addTriggered = false;
+
+        const addFeedSelectors = [
+            'input[placeholder*="Add feed" i]',
+            'input[placeholder*="URL" i]',
+            'input[placeholder*="订阅" i]'
+        ];
+        const dialogSearchSelectors = [
+            'input#search_input',
+            'input[name="search"]',
+            'input[placeholder*="Search" i]',
+            'input[placeholder*="搜索" i]',
+            'input[type="search"]'
+        ];
+        const postTriggerSelectors = [
+            'input#search_input',
+            'input[name="search"]'
+        ];
 
         const tryAutoSubscribe = setInterval(() => {
             attempts++;
 
-            // 1. 优先查找页面上已展开的搜索 / Add feed 输入框
-            const inputSelectors = [
-                'input#search_input',
-                'input[name="search"]',
-                'input[placeholder*="Add feed" i]',
-                'input[placeholder*="URL" i]',
-                'input[placeholder*="Search" i]',
-                'input[placeholder*="订阅" i]',
-                'input[placeholder*="搜索" i]',
-                'input[type="search"]'
-            ];
-
-            let targetInput = null;
-            for (const sel of inputSelectors) {
-                const candidates = document.querySelectorAll(sel);
-                for (const inp of candidates) {
-                    if (inp.offsetParent !== null && !inp.disabled) {
-                        targetInput = inp;
-                        break;
-                    }
+            // 1. 优先查找 Add feed 专用输入框或弹层内输入框，避免误填全局文章搜索框
+            let targetInput = findVisibleInput(document, addFeedSelectors);
+            if (!targetInput) {
+                const dialogs = document.querySelectorAll('[role="dialog"], .modal, [class*="modal" i], [class*="dialog" i]');
+                for (const dlg of dialogs) {
+                    if (dlg.offsetParent === null) continue;
+                    targetInput = findVisibleInput(dlg, dialogSearchSelectors);
+                    if (targetInput) break;
                 }
-                if (targetInput) break;
+            }
+            if (!targetInput && addTriggered) {
+                targetInput = findVisibleInput(document, postTriggerSelectors);
             }
 
             if (targetInput) {
@@ -98,27 +145,27 @@
                 targetInput.focus();
                 setNativeValue(targetInput, feedUrl);
 
-                // 稍等前端状态同步后提交回车，并尝试点击可能出现的 Subscribe / Add 按钮
+                // 稍等前端状态同步后提交回车，并仅在输入框所属弹层/表单范围内尝试点击确认按钮
                 setTimeout(() => {
                     submitEnter(targetInput);
 
                     setTimeout(() => {
-                        const actionBtn = Array.from(document.querySelectorAll('button, a, div[role="button"]')).find(el => {
-                            if (el.offsetParent === null) return false;
-                            const txt = el.textContent.trim();
-                            return /^(Subscribe|Add|订阅|添加)$/i.test(txt);
-                        });
+                        const actionBtn = findScopedActionButton(targetInput);
                         if (actionBtn) actionBtn.click();
                     }, 900);
                 }, 250);
                 return;
             }
 
-            // 2. 若输入框未展开，尝试触发 Inoreader 快捷键 'a'（Add feed）或点击侧边栏添加按钮
+            // 2. 若输入框未展开，尝试点击侧边栏添加订阅按钮或触发 Inoreader 快捷键 'a'
             if (attempts === 3) {
+                addTriggered = true;
                 const addTrigger = Array.from(document.querySelectorAll('button, a, div[role="button"]')).find(el => {
-                    const label = (el.getAttribute('aria-label') || el.title || el.textContent || '').trim();
-                    return /add feed|添加订阅/i.test(label);
+                    if (el.offsetParent === null) return false;
+                    const attrLabel = (el.getAttribute('aria-label') || el.title || '').trim();
+                    if (/add feed|添加订阅|新增订阅/i.test(attrLabel)) return true;
+                    const txt = el.textContent.trim();
+                    return txt.length <= 20 && /^(add feed|添加订阅|新增订阅)$/i.test(txt);
                 });
                 if (addTrigger) {
                     addTrigger.click();
@@ -211,7 +258,8 @@
 
         const meta = document.querySelector('meta[name="octolytics-dimension-repository_nwo"]');
         const nwo = meta && meta.content;
-        if (nwo && nwo.includes('/')) {
+        const expectedNwo = `${pathParts[0]}/${pathParts[1]}`.toLowerCase();
+        if (nwo && nwo.includes('/') && nwo.toLowerCase() === expectedNwo) {
             const [owner, repo] = nwo.split('/');
             if (owner && repo) return { owner, repo };
         }
@@ -308,24 +356,51 @@
             const btns = document.createElement('div');
             btns.className = 'rss-btns';
 
+            const queueInoreaderFeed = () => {
+                // 写入跨站任务，供 Inoreader 标签页自动接力填入并订阅
+                GM_setValue(PENDING_FEED_KEY, url);
+                GM_setValue(PENDING_TIME_KEY, Date.now());
+            };
+
             const inoreaderLink = document.createElement('a');
             inoreaderLink.href = 'https://www.inoreader.com/';
             inoreaderLink.target = '_blank';
             inoreaderLink.rel = 'noopener noreferrer';
             inoreaderLink.className = 'rss-btn';
             inoreaderLink.textContent = 'Inoreader';
-            inoreaderLink.addEventListener('click', () => {
-                // 写入跨站任务，供 Inoreader 标签页自动接力填入并订阅
-                GM_setValue(PENDING_FEED_KEY, url);
-                GM_setValue(PENDING_TIME_KEY, Date.now());
-                navigator.clipboard?.writeText(url).catch(() => {});
+            inoreaderLink.addEventListener('click', queueInoreaderFeed);
+            inoreaderLink.addEventListener('auxclick', (e) => {
+                if (e.button === 1) queueInoreaderFeed();
             });
 
+            const DEFAULT_COPY_LABEL = 'Copy';
             const copyBtn = document.createElement('button');
             copyBtn.type = 'button';
             copyBtn.className = 'rss-btn copy-rss';
             copyBtn.dataset.url = url;
-            copyBtn.textContent = 'Copy';
+            copyBtn.textContent = DEFAULT_COPY_LABEL;
+
+            let resetTimer = null;
+            copyBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                clearTimeout(resetTimer);
+                navigator.clipboard.writeText(url)
+                    .then(() => {
+                        copyBtn.textContent = 'OK!';
+                        copyBtn.classList.remove('rss-btn-error');
+                        resetTimer = setTimeout(() => {
+                            copyBtn.textContent = DEFAULT_COPY_LABEL;
+                        }, 1000);
+                    })
+                    .catch(() => {
+                        copyBtn.textContent = '失败';
+                        copyBtn.classList.add('rss-btn-error');
+                        resetTimer = setTimeout(() => {
+                            copyBtn.textContent = DEFAULT_COPY_LABEL;
+                            copyBtn.classList.remove('rss-btn-error');
+                        }, 1500);
+                    });
+            });
 
             btns.appendChild(inoreaderLink);
             btns.appendChild(copyBtn);
@@ -337,27 +412,6 @@
         if (!hasActive) return;
 
         sidebar.appendChild(container);
-
-        container.querySelectorAll('.copy-rss').forEach(btn => {
-            btn.onclick = (e) => {
-                e.preventDefault();
-                const original = btn.textContent;
-                navigator.clipboard.writeText(btn.dataset.url)
-                    .then(() => {
-                        btn.textContent = 'OK!';
-                        btn.classList.remove('rss-btn-error');
-                        setTimeout(() => { btn.textContent = original; }, 1000);
-                    })
-                    .catch(() => {
-                        btn.textContent = '失败';
-                        btn.classList.add('rss-btn-error');
-                        setTimeout(() => {
-                            btn.textContent = original;
-                            btn.classList.remove('rss-btn-error');
-                        }, 1500);
-                    });
-            };
-        });
     }
 
     FEED_TYPES.forEach(type => {
@@ -377,10 +431,10 @@
     const observer = new MutationObserver(scheduleInject);
     observer.observe(document.documentElement, { childList: true, subtree: true });
 
-    ['turbo:load', 'turbo:render', 'pjax:end', 'popstate'].forEach(eventName => {
-        window.addEventListener(eventName, scheduleInject);
+    ['turbo:load', 'turbo:render', 'pjax:end'].forEach(eventName => {
         document.addEventListener(eventName, scheduleInject);
     });
+    window.addEventListener('popstate', scheduleInject);
 
     inject();
 })();

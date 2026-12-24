@@ -6,12 +6,12 @@
 
 | 脚本 | 版本 | 适用站点 | 功能简介 |
 |------|------|----------|----------|
-| [4d4y-open-in-new-tab.js](./4d4y-open-in-new-tab.js) | 1.3 | 4D4Y 论坛 | 帖子标题点击在新标签页打开 |
-| [cnblogs-plus.js](./cnblogs-plus.js) | 1.4 | 博客园 | 自动展开代码块 + 文章标题新标签页打开 |
-| [github-rss-inoreader-helper.js](./github-rss-inoreader-helper.js) | 1.3 | GitHub | 侧边栏注入 RSS 订阅区域，支持一键导入 Inoreader & 复制 URL |
-| [hupu-plus.js](./hupu-plus.js) | 1.3 | 虎扑 | 手机版自动跳转 PC 网页版 + 回帖表情包自动缩小（可点击查看原图） |
-| [x-bird-logo.js](./x-bird-logo.js) | 1.3 | X (Twitter) | 修复用户名小鸟图标 (U+EA00) 方块显示问题 |
-| [x-time.js](./x-time.js) | 1.3 | X (Twitter) | 动态绝对时间格式化（今天/今年/往年） |
+| [4d4y-open-in-new-tab.js](./4d4y-open-in-new-tab.js) | 1.4 | 4D4Y 论坛 | 帖子标题点击在新标签页打开 |
+| [cnblogs-plus.js](./cnblogs-plus.js) | 1.5 | 博客园 | 自动展开代码块 + 文章标题新标签页打开 |
+| [github-rss-inoreader-helper.js](./github-rss-inoreader-helper.js) | 1.6 | GitHub / Inoreader | 侧边栏注入 RSS 订阅区域，支持跨站自动导入 Inoreader & 复制 URL |
+| [hupu-plus.js](./hupu-plus.js) | 1.4 | 虎扑 | 手机版自动跳转 PC 网页版 + 回帖表情包自动缩小（可点击查看原图） |
+| [x-bird-logo.js](./x-bird-logo.js) | 1.5 | X (Twitter) | 修复用户名小鸟图标 (U+EA00) 与 Apple Logo (U+F8FF) 显示异常 |
+| [x-time.js](./x-time.js) | 1.6 | X (Twitter) | 基于 Snowflake ID 动态绝对时间格式化（今天/今年/往年） |
 
 ## 安装方式
 
@@ -49,7 +49,7 @@
 ### GitHub RSS & Inoreader Helper
 
 - **文件**: `github-rss-inoreader-helper.js`
-- **匹配**: `https://github.com/*/*`
+- **匹配**: `https://github.com/*`、`https://www.inoreader.com/*`
 
 在 GitHub 仓库根页面（`/owner/repo`）的右侧边栏注入 RSS 订阅区域（blob/tree/pull 等子页面不注入），支持四种 Feed：
 
@@ -61,10 +61,10 @@
 | Commits | `commits.atom` | 关闭（更新频繁，减少噪音） |
 
 每个 Feed 提供两个操作：
-- **Inoreader** — 一键跳转到 Inoreader 订阅页面
+- **Inoreader** — 打开 Inoreader 并通过 `GM_setValue` 跨站接力（60 秒内有效），在 Add Feed 输入框中自动填入并尝试提交订阅（支持左键与中键新开标签页）
 - **Copy** — 复制 RSS 链接到剪贴板
 
-通过 Tampermonkey 菜单可逐项开关各 Feed 类型。兼容 GitHub 最新 UI（基于 `data-component` / `data-position` 语义化属性定位，不依赖构建哈希变化的 CSS Modules 类名）。仓库根页面通过 `octolytics-dimension-repository_nwo` 元信息识别，软导航后会重新绑定监听并重建侧边栏。
+通过 Tampermonkey 菜单可逐项开关各 Feed 类型。兼容 GitHub 最新 UI（基于 `data-component` / `data-position` 语义化属性定位，不依赖构建哈希变化的 CSS Modules 类名）。仓库根页面通过 `octolytics-dimension-repository_nwo` 元信息与当前 URL 一致性校验识别，软导航后会重新绑定监听并重建侧边栏。
 
 ---
 
@@ -75,8 +75,8 @@
 
 两个模块：
 
-1. **手机版 → 网页版自动跳转** — 访问 `m.hupu.com` 的帖子链接时，自动重定向到 `bbs.hupu.com` 的 PC 网页版。兼容 Google 搜索链接（无 `.html` 后缀）和 App 分享链接。
-2. **回帖表情包自动缩小** — 网页版中超过 150px 的回帖表情包图片自动缩小显示，主帖图片保持不变。缩小后点击可查看原图，同时把图片加载源改为 300px 宽以减少带宽。
+1. **手机版 → 网页版自动跳转** — 访问 `m.hupu.com` 的帖子链接时，自动重定向到 `bbs.hupu.com` 的 PC 网页版（`/bbs/` 路径保留页码）。兼容 Google 搜索链接（无 `.html` 后缀）和 App 分享链接。
+2. **回帖表情包自动缩小** — 网页版中超过 150px 的回帖表情包图片自动缩小显示，主帖图片保持不变。缩小后点击可查看移除 `x-oss-process` 后的原图，同时正确更新/追加 `image/resize,w_300` 以减少带宽；懒加载节点替换为小图时会自动清理缩放状态。
 
 ---
 
@@ -85,13 +85,14 @@
 - **文件**: `x-bird-logo.js`
 - **匹配**: `https://x.com/*`、`https://twitter.com/*`
 
-修复部分系统（如 Windows）上无法显示的用户名小鸟图标问题。X 使用 `U+EA00` 私有区字符表示小鸟图标，该字符在缺少 Chirp 字体的系统上会显示为方块。
+修复部分系统（如 Windows）或自定义字体环境下用户名中的小鸟图标（`U+EA00`）和 Apple Logo（`U+F8FF`）显示异常的问题。
 
 实现方式：
 - 引用 X 官方 Chirp 字体，限定 `unicode-range: U+EA00`
-- 主动预加载字体，避免首次渲染时方块字符来不及替换
-- 字体放在 `font-family` 最前面，防止其他图标字体截胡该码位
-- 监听 `MutationObserver`（childList + characterData）与路由变化（History API），覆盖虚拟滚动列表复用和页面切换场景
+- 主动预加载字体，避免首次渲染时图标闪变
+- 仅将 `U+EA00` / `U+F8FF` 字符包裹为独立 `<span>` 并指定对应字体，普通文本保持原继承字体
+- 跳过可编辑区域、表单、SVG 及已包裹节点，防止误改
+- 监听 `MutationObserver`（`childList` + `characterData`），并在 `TreeWalker` 遍历完成后再替换节点，避免同一批新增 DOM 漏扫
 
 ---
 
@@ -100,7 +101,7 @@
 - **文件**: `x-time.js`
 - **匹配**: `https://x.com/*`、`https://twitter.com/*`
 
-根据日期智能显示时间格式：
+兼容新版 X 网页（基于推文 Snowflake ID 解析精确发布时间）与旧版 `<time datetime>` 元素，根据日期智能显示时间格式：
 
 | 时间范围 | 显示格式 | 示例 |
 |----------|----------|------|
@@ -108,16 +109,16 @@
 | 今年（非今天） | `MM-DD HH:mm` | `07-24 14:30` |
 | 往年 | `YYYY-MM-DD HH:mm` | `2025-07-24 14:30` |
 
-X 客户端会周期性地把时间重写回相对格式（如 "5m" → "6m"），脚本通过 `characterData` 监听捕获并重新格式化，确保始终显示绝对时间。
+详情页兼容中文和常见英文日期格式。修改时复用现有文本节点，不替换链接内部 HTML；通过监听 `childList`、`characterData` 和 `attributes` 捕获 X 的动态更新，确保始终显示绝对时间。
 
 ## 技术特点
 
 - 所有脚本均使用 IIFE 封装，不污染全局作用域
 - 动态内容通过 `MutationObserver` 实时处理，适配 SPA 和异步加载
-- 高频回调统一防抖，避免不必要的全量 DOM 扫描
-- 统一添加 `@noframes`，脚本不会在 iframe 中重复执行
+- 全量扫描型脚本（4D4Y / 博客园 / 虎扑 / GitHub RSS）统一防抖；X 相关脚本按增量 mutation 精准处理以减少闪烁
+- 统一添加 `@noframes`、`@updateURL` 与 `@downloadURL`，脚本不会在 iframe 中重复执行
 - 兼容各站点最新 UI 变化
-- 提交时由 GitHub Actions 自动执行 `node --check` 语法检查
+- 提交时由 GitHub Actions 自动执行 `node --check` 语法检查与元数据字段校验
 
 ## 作者
 

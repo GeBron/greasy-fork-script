@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         博客园体验增强 (Cnblogs Plus)
 // @namespace    http://tampermonkey.net/
-// @version      1.4
+// @version      1.5
 // @description  自动展开博客园折叠的代码块，并使文章标题链接在点击时于新标签页打开
 // @author       GeBron
 // @match        *://www.cnblogs.com/*
@@ -49,7 +49,9 @@
     // 说明：博客园官方首页跳过该逻辑，但代码展开逻辑仍会生效；
     //       详情页的 #cb_post_title_url 指向文章自身，不处理以免重复开标签页
     // ---------------------------------------------------------------
-    const isCnblogsHomePage = /^\/?$/.test(location.pathname);
+    function isCnblogsHomePage() {
+        return /^\/?$/.test(location.pathname);
+    }
 
     const titleSelectors = [
         '.postTitle a',          // 常用模板
@@ -58,13 +60,31 @@
         '.post-item-title'       // 新版列表模板
     ];
 
+    function ensureSafeBlank(link) {
+        if (link.getAttribute('target') !== '_blank') {
+            link.setAttribute('target', '_blank');
+        }
+        const relTokens = new Set(
+            (link.getAttribute('rel') || '').split(/\s+/).filter(Boolean)
+        );
+        let changed = false;
+        ['noopener', 'noreferrer'].forEach(token => {
+            if (!relTokens.has(token)) {
+                relTokens.add(token);
+                changed = true;
+            }
+        });
+        if (changed) {
+            link.setAttribute('rel', Array.from(relTokens).join(' '));
+        }
+    }
+
     function applyTargetBlank() {
-        if (isCnblogsHomePage) return;
+        if (isCnblogsHomePage()) return;
         titleSelectors.forEach(selector => {
             document.querySelectorAll(selector).forEach(link => {
-                if (link.tagName === 'A' && link.getAttribute('target') !== '_blank') {
-                    link.setAttribute('target', '_blank');
-                    link.setAttribute('rel', 'noopener noreferrer');
+                if (link.tagName === 'A') {
+                    ensureSafeBlank(link);
                 }
             });
         });

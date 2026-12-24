@@ -1,8 +1,7 @@
-
 // ==UserScript==
 // @name         X (Twitter) 动态绝对时间格式化
 // @namespace    http://tampermonkey.net/
-// @version      1.5
+// @version      1.6
 // @description  将 X (Twitter) 相对时间转换为精确绝对时间，兼容新版 X 网页
 // @author       GeBron
 // @match        https://x.com/*
@@ -48,6 +47,15 @@
 
         if (textNode && textNode.nodeType === Node.TEXT_NODE) {
             textNode.nodeValue = text;
+            return;
+        }
+
+        // 兼容仅包裹单个 <span> 文本节点的场景，不破坏多子节点结构
+        if (target.childNodes.length === 1 && target.firstElementChild?.tagName === 'SPAN') {
+            const span = target.firstElementChild;
+            if (span.childNodes.length === 1 && span.firstChild?.nodeType === Node.TEXT_NODE) {
+                span.firstChild.nodeValue = text;
+            }
         }
     }
 
@@ -67,35 +75,37 @@
         }
     }
 
-    // 判断是否为新版 X 的时间链接
-    function isTimestampLink(link) {
-        if (!link || link.tagName !== 'A') return false;
+    const DETAIL_TIME_PATTERNS = [
+        // 中文界面：10:33 · 2026年12月24日
+        /^\d{1,2}:\d{2}\s*[·•]\s*\d{4}年\d{1,2}月\d{1,2}日$/,
+        // 英文界面：10:33 AM · Dec 24, 2026
+        /^\d{1,2}:\d{2}(?:\s*[AP]M)?\s*[·•]\s*[A-Za-z]{3,9}\s+\d{1,2},\s*\d{4}$/i,
+        // 英文界面变体：10:33 · 24 Dec 2026
+        /^\d{1,2}:\d{2}(?:\s*[AP]M)?\s*[·•]\s*\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}$/i
+    ];
+
+    // 判断是否为新版 X 的时间链接，并返回推文 ID
+    function getTimestampStatusId(link) {
+        if (!link || link.tagName !== 'A') return null;
 
         const href = link.getAttribute('href') || '';
-
-        // 必须是推文状态链接
-        if (!/\/status\/\d+/.test(href)) return false;
+        const match = href.match(/\/status\/(\d+)/);
+        if (!match) return null;
 
         // 首页和用户主页：ID 以 -time 结尾
-        if (link.id.endsWith('-time')) return true;
+        if (link.id.endsWith('-time')) return match[1];
 
         // 详情页：时间 + 日期
-        // 例如：10:33 · 2026年12月24日
         const text = link.textContent.trim();
-
-        return /^\d{1,2}:\d{2}\s*[·•]\s*\d{4}年\d{1,2}月\d{1,2}日$/.test(text);
+        return DETAIL_TIME_PATTERNS.some(re => re.test(text)) ? match[1] : null;
     }
 
     // 格式化新版 X 时间链接
     function formatTimestampLink(link) {
-        if (!isTimestampLink(link)) return;
+        const statusId = getTimestampStatusId(link);
+        if (!statusId) return;
 
-        const href = link.getAttribute('href');
-        const match = href.match(/\/status\/(\d+)/);
-
-        if (!match) return;
-
-        const date = getDateFromStatusId(match[1]);
+        const date = getDateFromStatusId(statusId);
         if (!date) return;
 
         const displayTime = computeDisplayTime(date);
@@ -179,7 +189,10 @@
     });
 
     function initialize() {
-        if (!document.body) return;
+        if (!document.body) {
+            document.addEventListener('DOMContentLoaded', initialize, { once: true });
+            return;
+        }
 
         formatAllWithin(document.body);
 

@@ -1,8 +1,7 @@
-
 // ==UserScript==
 // @name         X (Twitter) 官方小鸟图标修复
 // @namespace    http://tampermonkey.net/
-// @version      1.4.0
+// @version      1.5
 // @description  修复 X (Twitter) 用户名中的小鸟和 Apple Logo 在自定义字体替换后显示异常的问题
 // @author       GeBron
 // @match        https://x.com/*
@@ -89,10 +88,10 @@
         const parent = node.parentElement;
         if (!parent) return;
 
-        // Avoid modifying editable content and existing logo wrappers.
+        // Avoid modifying editable content, SVG text, and existing logo wrappers.
         if (
             parent.closest(`.${GLYPH_CLASS}`) ||
-            parent.closest('script, style, textarea, input') ||
+            parent.closest('script, style, textarea, input, svg') ||
             parent.isContentEditable
         ) {
             return;
@@ -161,11 +160,18 @@
             NodeFilter.SHOW_TEXT
         );
 
+        const targets = [];
         let node;
 
         while ((node = walker.nextNode())) {
-            fixTextNode(node);
+            const text = node.nodeValue;
+            if (text && (text.includes(BIRD_CHAR) || text.includes(APPLE_CHAR))) {
+                targets.push(node);
+            }
         }
+
+        // Replace after traversal so TreeWalker is never invalidated by detached nodes.
+        targets.forEach(fixTextNode);
     }
 
     /**
