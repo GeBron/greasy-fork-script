@@ -2,7 +2,7 @@
 // @name         Windows 国旗 Emoji 修复器
 // @name:en      Windows Country Flag Emoji Fixer
 // @namespace    https://greasyfork.org/
-// @version      2.0.0
+// @version      2.2
 // @description  修复 Windows Chrome、Edge 中标准国家旗帜 Emoji 显示为字母的问题。
 // @author       YourName
 // @license      MIT
