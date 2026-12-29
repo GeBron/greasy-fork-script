@@ -1,4 +1,3 @@
-
 // ==UserScript==
 // @name         Windows 国旗 Emoji 修复器
 // @name:en      Windows Country Flag Emoji Fixer
