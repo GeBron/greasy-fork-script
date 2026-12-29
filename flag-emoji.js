@@ -6,7 +6,7 @@
 // @version      2.0.0
 // @description  修复 Windows Chrome、Edge 中标准国家旗帜 Emoji 显示为字母的问题。
 // @description:en Fix standard country flag emoji rendering on Windows Chromium browsers.
-// @author       YourName
+// @author       GeBron
 // @license      MIT
 // @match        *://*/*
 // @run-at       document-start
