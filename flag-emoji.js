@@ -2,13 +2,14 @@
 // @name         Windows 国旗 Emoji 修复器
 // @name:en      Windows Country Flag Emoji Fixer
 // @namespace    https://greasyfork.org/
-// @version      2.1
+// @version      2.0.0
 // @description  修复 Windows Chrome、Edge 中标准国家旗帜 Emoji 显示为字母的问题。
-// @description:en Fix standard country flag emoji rendering on Windows Chromium browsers.
-// @author       GeBron
+// @author       YourName
 // @license      MIT
 // @match        *://*/*
 // @run-at       document-start
+// @updateURL    https://update.greasyfork.org/scripts/613574/Windows%20%E5%9B%BD%E6%97%97%20Emoji%20%E4%BF%AE%E5%A4%8D%E5%99%A8.user.js
+// @downloadURL  https://update.greasyfork.org/scripts/613574/Windows%20%E5%9B%BD%E6%97%97%20Emoji%20%E4%BF%AE%E5%A4%8D%E5%99%A8.user.js
 // @grant        GM_xmlhttpRequest
 // @grant        GM_addStyle
 // @connect      cdn.jsdelivr.net
