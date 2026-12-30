@@ -17,17 +17,66 @@ jobs:
           set -e
           for file in *.js; do
             node --check "$file"
-            first_line=$(head -n 1 "$file")
-            if [ "$first_line" != "// ==UserScript==" ]; then
-              echo "ERROR: $file must start with '// ==UserScript==' on line 1"
-              exit 1
-            fi
-            header=$(sed -n '/^\/\/ ==UserScript==$/,/^\/\/ ==\/UserScript==$/p' "$file")
-            for field in '// ==/UserScript==' '@name' '@version' '@match' '@license' '@noframes' '@updateURL' '@downloadURL'; do
-              if ! printf '%s\n' "$header" | grep -q -- "$field"; then
-                echo "ERROR: $file missing metadata field: $field"
-                exit 1
-              fi
-            done
-            echo "OK: $file"
           done
+          node <<'EOF'
+            const fs = require("fs");
+            const files = fs.readdirSync(".").filter(f => f.endsWith(".js")).sort();
+            const requiredValues = ["@name", "@version", "@description", "@match", "@license", "@updateURL", "@downloadURL"];
+            const requiredFlags = ["@noframes"];
+
+            for (const file of files) {
+              const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+              if (lines[0] !== "// ==UserScript==") {
+                console.error(`ERROR: ${file} must start with '// ==UserScript==' on line 1`);
+                process.exit(1);
+              }
+              const endIdx = lines.indexOf("// ==/UserScript==");
+              if (endIdx === -1) {
+                console.error(`ERROR: ${file} missing '// ==/UserScript=='`);
+                process.exit(1);
+              }
+
+              const meta = new Map();
+              for (const line of lines.slice(1, endIdx)) {
+                const m = line.match(/^\/\/\s+(@[^\s]+)(?:\s+(.*))?$/);
+                if (!m) continue;
+                const key = m[1];
+                const val = (m[2] || "").trim();
+                if (!meta.has(key)) meta.set(key, []);
+                meta.get(key).push(val);
+              }
+
+              for (const key of requiredValues) {
+                const vals = meta.get(key) || [];
+                if (!vals.some(v => v.length > 0)) {
+                  console.error(`ERROR: ${file} missing non-empty metadata field: ${key}`);
+                  process.exit(1);
+                }
+              }
+
+              for (const key of requiredFlags) {
+                if (!meta.has(key)) {
+                  console.error(`ERROR: ${file} missing metadata flag: ${key}`);
+                  process.exit(1);
+                }
+              }
+
+              for (const [key, vals] of meta.entries()) {
+                if (/^@(name|description):/.test(key) && vals.some(v => v.length === 0)) {
+                  console.error(`ERROR: ${file} has empty localized metadata field: ${key}`);
+                  process.exit(1);
+                }
+                const nameMatch = key.match(/^@name:(.+)$/);
+                if (nameMatch) {
+                  const descKey = `@description:${nameMatch[1]}`;
+                  const descVals = meta.get(descKey) || [];
+                  if (!descVals.some(v => v.length > 0)) {
+                    console.error(`ERROR: ${file} has ${key} but missing non-empty ${descKey}`);
+                    process.exit(1);
+                  }
+                }
+              }
+
+              console.log(`OK: ${file}`);
+            }
+          EOF

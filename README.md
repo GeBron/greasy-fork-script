@@ -8,6 +8,7 @@
 |------|------|----------|----------|
 | [4d4y-open-in-new-tab.js](./4d4y-open-in-new-tab.js) | 1.4 | 4D4Y 论坛 | 帖子标题点击在新标签页打开 |
 | [cnblogs-plus.js](./cnblogs-plus.js) | 1.5 | 博客园 | 自动展开代码块 + 文章标题新标签页打开 |
+| [flag-emoji.js](./flag-emoji.js) | 3.1 | 全部站点（仅 Windows） | 修复 Windows Chrome / Edge 国旗 Emoji 显示为字母的问题（按需加载字体） |
 | [github-rss-inoreader-helper.js](./github-rss-inoreader-helper.js) | 1.6 | GitHub / Inoreader | 侧边栏注入 RSS 订阅区域，支持跨站自动导入 Inoreader & 复制 URL |
 | [hupu-plus.js](./hupu-plus.js) | 1.4 | 虎扑 | 手机版自动跳转 PC 网页版 + 回帖表情包自动缩小（可点击查看原图） |
 | [x-bird-logo.js](./x-bird-logo.js) | 1.5 | X (Twitter) | 修复用户名小鸟图标 (U+EA00) 与 Apple Logo (U+F8FF) 显示异常 |
@@ -43,6 +44,20 @@
 2. **标题新标签页打开** — 博主主页的文章标题链接在新标签页打开（官方首页跳过此功能，但代码展开仍然生效）。
 
 通过 `MutationObserver` + 防抖，覆盖异步加载和无限滚动场景。
+
+---
+
+### Windows 国旗 Emoji 修复器
+
+- **文件**: `flag-emoji.js`
+- **匹配**: `*://*/*`（仅 Windows 生效）
+
+修复 Windows Chrome / Edge 中标准国家旗帜 Emoji（两个区域指示符字符 `U+1F1E6-U+1F1FF`）显示为字母的问题：
+
+- **按需加载字体** — 仅当页面实际检测到国旗 Emoji 时才下载 `TwemojiCountryFlags.woff2`，避免无旗帜页面产生额外请求
+- **CSP 友好** — 优先使用 `FontFace` + `ArrayBuffer` 注入字体，失败时自动回退至 `Blob` + `GM_addStyle` 并在加载完成后释放 `ObjectURL`
+- **精准包裹与跳过** — 仅包裹国旗字符对并指定回退字体栈，跳过 `<head>`、`<title>`、`<code>`、`<pre>`、`<svg>`、表单元素、`contenteditable` 区域及已包裹节点
+- **动态监听** — 通过 `MutationObserver`（`childList` + `characterData`）实时处理动态内容，加载失败时自动断开监听，避免持续重试
 
 ---
 
@@ -116,9 +131,9 @@
 - 所有脚本均使用 IIFE 封装，不污染全局作用域
 - 动态内容通过 `MutationObserver` 实时处理，适配 SPA 和异步加载
 - 全量扫描型脚本（4D4Y / 博客园 / 虎扑 / GitHub RSS）统一防抖；X 相关脚本按增量 mutation 精准处理以减少闪烁
-- 统一添加 `@noframes`、`@updateURL` 与 `@downloadURL`，脚本不会在 iframe 中重复执行
+- 统一添加 `@noframes`、`@updateURL` 与 `@downloadURL`，脚本不会在 iframe 中重复执行（`flag-emoji.js` 使用 Greasy Fork 更新源）
 - 兼容各站点最新 UI 变化
-- 提交时由 GitHub Actions 自动执行 `node --check` 语法检查与元数据字段校验
+- 提交时由 GitHub Actions 自动执行 `node --check` 语法检查、必填元数据（含 `@description` 非空）及本地化标签配对校验（`@name:<lang>` ↔ `@description:<lang>`）
 
 ## 作者
 
